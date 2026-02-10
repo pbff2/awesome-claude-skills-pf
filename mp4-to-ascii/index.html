@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MP4 → ASCII</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0a;
+            color: #e0e0e0;
+            font-family: system-ui, -apple-system, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        #controls {
+            background: #1a1a1a;
+            border-bottom: 1px solid #333;
+            padding: 10px 16px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .control-group label {
+            font-size: 11px;
+            color: #888;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            white-space: nowrap;
+        }
+
+        input[type="range"] { width: 80px; accent-color: #4a9eff; }
+
+        input[type="text"], select {
+            background: #2a2a2a;
+            border: 1px solid #444;
+            color: #e0e0e0;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        input[type="color"] {
+            width: 28px; height: 24px;
+            border: 1px solid #444;
+            border-radius: 4px;
+            background: none;
+            cursor: pointer;
+            padding: 1px;
+        }
+
+        input[type="checkbox"] { accent-color: #4a9eff; }
+
+        button {
+            background: #2a2a2a;
+            border: 1px solid #444;
+            color: #e0e0e0;
+            padding: 5px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: background 0.15s;
+        }
+        button:hover { background: #3a3a3a; }
+        button.active { background: #4a9eff; color: #fff; border-color: #4a9eff; }
+        button:disabled { opacity: 0.4; cursor: default; }
+
+        .sep { width: 1px; height: 24px; background: #333; }
+
+        #main {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #output-canvas { max-width: 100%; max-height: 100%; }
+
+        #drop-zone {
+            position: absolute; inset: 0;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            gap: 16px; color: #666; font-size: 18px;
+            transition: background 0.2s;
+        }
+        #drop-zone.drag-over {
+            background: rgba(74, 158, 255, 0.08);
+            outline: 2px dashed #4a9eff;
+            outline-offset: -12px;
+        }
+        #drop-zone .icon { font-size: 56px; opacity: 0.3; }
+
+        .hidden { display: none !important; }
+
+        .val {
+            font-size: 11px; color: #4a9eff;
+            min-width: 22px; text-align: right;
+            font-family: monospace;
+        }
+
+        #controls-row2 {
+            background: #161616;
+            border-bottom: 1px solid #2a2a2a;
+            padding: 7px 16px;
+            display: flex; flex-wrap: wrap;
+            gap: 12px; align-items: center;
+        }
+
+        #charset-input { width: 220px; font-family: monospace; letter-spacing: 1px; }
+
+        #playback-bar {
+            background: #1a1a1a;
+            border-top: 1px solid #333;
+            padding: 8px 16px;
+            display: flex; align-items: center; gap: 12px;
+        }
+        #seek-bar { flex: 1; accent-color: #4a9eff; }
+        #time-display {
+            font-size: 12px; color: #888;
+            font-family: monospace; white-space: nowrap;
+        }
+        #fps-display {
+            font-size: 11px; color: #555;
+            position: absolute; bottom: 8px; right: 8px;
+            font-family: monospace; z-index: 5;
+        }
+    </style>
+</head>
+<body>
+
+<video id="source-video" style="display:none" muted playsinline></video>
+<canvas id="frame-canvas" style="display:none"></canvas>
+
+<!-- Row 1: main controls -->
+<div id="controls">
+    <div class="control-group">
+        <button id="load-btn">Load Video</button>
+        <input type="file" id="file-input" accept="video/mp4,video/webm,video/*" style="display:none">
+    </div>
+    <div class="sep"></div>
+    <div class="control-group">
+        <button id="play-btn" disabled>&#9654; Play</button>
+        <button id="step-btn" disabled title="Advance one frame">&#9197;</button>
+    </div>
+    <div class="sep"></div>
+    <div class="control-group">
+        <label>Density</label>
+        <input type="range" id="density" min="2" max="24" value="6">
+        <span class="val" id="density-val">6</span>
+    </div>
+    <div class="control-group">
+        <label>Font</label>
+        <input type="range" id="font-size" min="3" max="36" value="10">
+        <span class="val" id="font-size-val">10</span>
+    </div>
+    <div class="control-group">
+        <label>Jitter</label>
+        <input type="range" id="jitter" min="0" max="25" value="3" step="0.5">
+        <span class="val" id="jitter-val">3</span>
+    </div>
+    <div class="control-group">
+        <label>Overlap</label>
+        <input type="range" id="overlap" min="0" max="10" value="2">
+        <span class="val" id="overlap-val">2</span>
+    </div>
+    <div class="sep"></div>
+    <div class="control-group">
+        <button id="color-mode-btn" class="active">Color</button>
+        <button id="mono-mode-btn">Mono</button>
+    </div>
+    <div class="control-group">
+        <label>BG</label>
+        <input type="color" id="bg-color" value="#0a0a0a">
+    </div>
+    <div class="control-group">
+        <label>Text</label>
+        <input type="color" id="text-color" value="#00ff41">
+    </div>
+    <div class="sep"></div>
+    <div class="control-group">
+        <button id="edge-btn" title="Place extra characters along detected edges">Edges</button>
+    </div>
+    <div class="control-group">
+        <button id="rotate-btn" title="Rotate characters to follow local gradient direction">Rotate</button>
+    </div>
+    <div class="control-group">
+        <button id="export-btn" disabled title="Save current frame as PNG">Export</button>
+    </div>
+</div>
+
+<!-- Row 2: character set -->
+<div id="controls-row2">
+    <div class="control-group">
+        <label>Characters (light → dark)</label>
+        <input type="text" id="charset-input" value=" .,:;i1tfLCG08@" spellcheck="false">
+    </div>
+    <div class="control-group">
+        <label>Preset</label>
+        <select id="charset-preset">
+            <option value=" .,:;i1tfLCG08@">Standard</option>
+            <option value=" .'`^&quot;,:;Il!i&gt;&lt;~+_-?][}{1)(|\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&amp;8%B@$">Full</option>
+            <option value=" .:-=+*#%@">Minimal</option>
+            <option value=" .,*@#">Sparse</option>
+            <option value=" /\|_-">Strokes</option>
+            <option value="custom">Custom</option>
+        </select>
+    </div>
+    <div class="sep"></div>
+    <div class="control-group">
+        <label>Invert</label>
+        <input type="checkbox" id="invert-chars">
+    </div>
+    <div class="control-group">
+        <label>Vary Size</label>
+        <input type="checkbox" id="vary-size" checked>
+    </div>
+    <div class="control-group">
+        <label>Vary Opacity</label>
+        <input type="checkbox" id="vary-opacity">
+    </div>
+</div>
+
+<!-- Main canvas area -->
+<div id="main">
+    <div id="drop-zone">
+        <div class="icon">&#9638;</div>
+        <div>Drop a video file here or click <strong>Load Video</strong></div>
+        <div style="font-size:13px;color:#555">Renders video as free-placed, overlapping ASCII characters</div>
+    </div>
+    <canvas id="output-canvas" class="hidden"></canvas>
+    <div id="fps-display" class="hidden"></div>
+</div>
+
+<!-- Playback -->
+<div id="playback-bar" class="hidden">
+    <input type="range" id="seek-bar" min="0" max="10000" value="0">
+    <span id="time-display">0:00 / 0:00</span>
+</div>
+
+<script>
+(function () {
+    "use strict";
+
+    // ── DOM refs ──
+    const video        = document.getElementById("source-video");
+    const frameCanvas  = document.getElementById("frame-canvas");
+    const frameCtx     = frameCanvas.getContext("2d", { willReadFrequently: true });
+    const outCanvas    = document.getElementById("output-canvas");
+    const outCtx       = outCanvas.getContext("2d");
+    const dropZone     = document.getElementById("drop-zone");
+    const fpsDisplay   = document.getElementById("fps-display");
+    const playbackBar  = document.getElementById("playback-bar");
+    const seekBar      = document.getElementById("seek-bar");
+    const timeDisplay  = document.getElementById("time-display");
+    const fileInput    = document.getElementById("file-input");
+
+    const loadBtn  = document.getElementById("load-btn");
+    const playBtn  = document.getElementById("play-btn");
+    const stepBtn  = document.getElementById("step-btn");
+    const exportBtn = document.getElementById("export-btn");
+    const colorModeBtn = document.getElementById("color-mode-btn");
+    const monoModeBtn  = document.getElementById("mono-mode-btn");
+    const edgeBtn   = document.getElementById("edge-btn");
+    const rotateBtn = document.getElementById("rotate-btn");
+
+    const densitySlider  = document.getElementById("density");
+    const fontSizeSlider = document.getElementById("font-size");
+    const jitterSlider   = document.getElementById("jitter");
+    const overlapSlider  = document.getElementById("overlap");
+    const bgColorInput   = document.getElementById("bg-color");
+    const textColorInput = document.getElementById("text-color");
+    const charsetInput   = document.getElementById("charset-input");
+    const charsetPreset  = document.getElementById("charset-preset");
+    const invertCheck    = document.getElementById("invert-chars");
+    const varySizeCheck  = document.getElementById("vary-size");
+    const varyOpacityCheck = document.getElementById("vary-opacity");
+
+    // ── State ──
+    let playing    = false;
+    let animFrame  = null;
+    let videoReady = false;
+    let colorMode  = true;
+    let edgeMode   = false;
+    let rotateMode = false;
+    let charset    = " .,:;i1tfLCG08@".split("");
+
+    // FPS tracking
+    let frameCount = 0;
+    let fpsTime    = performance.now();
+
+    // Pre-computed luminance buffer (reused each frame)
+    let lumBuf = null;
+    let lumW = 0, lumH = 0;
+
+    // ── Helpers ──
+    function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+    function formatTime(s) {
+        if (!isFinite(s)) return "0:00";
+        const m = Math.floor(s / 60);
+        const sec = Math.floor(s % 60);
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+
+    function getCharset() {
+        let c = charsetInput.value.split("");
+        if (c.length < 2) c = [" ", "@"];
+        if (invertCheck.checked) c = c.slice().reverse();
+        return c;
+    }
+
+    // ── Slider value displays ──
+    function bindSlider(slider, display) {
+        const update = () => { display.textContent = slider.value; };
+        slider.addEventListener("input", update);
+        update();
+    }
+    bindSlider(densitySlider, document.getElementById("density-val"));
+    bindSlider(fontSizeSlider, document.getElementById("font-size-val"));
+    bindSlider(jitterSlider, document.getElementById("jitter-val"));
+    bindSlider(overlapSlider, document.getElementById("overlap-val"));
+
+    // ── Toggle buttons ──
+    colorModeBtn.addEventListener("click", () => {
+        colorMode = true;
+        colorModeBtn.classList.add("active");
+        monoModeBtn.classList.remove("active");
+    });
+    monoModeBtn.addEventListener("click", () => {
+        colorMode = false;
+        monoModeBtn.classList.add("active");
+        colorModeBtn.classList.remove("active");
+    });
+    edgeBtn.addEventListener("click", () => {
+        edgeMode = !edgeMode;
+        edgeBtn.classList.toggle("active", edgeMode);
+    });
+    rotateBtn.addEventListener("click", () => {
+        rotateMode = !rotateMode;
+        rotateBtn.classList.toggle("active", rotateMode);
+    });
+
+    // ── Character presets ──
+    charsetPreset.addEventListener("change", () => {
+        if (charsetPreset.value !== "custom") {
+            charsetInput.value = charsetPreset.value;
+        }
+    });
+    charsetInput.addEventListener("input", () => {
+        charsetPreset.value = "custom";
+    });
+
+    // ── File loading ──
+    loadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => {
+        if (e.target.files.length) loadVideo(e.target.files[0]);
+    });
+
+    // Drag and drop
+    dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("drag-over");
+    });
+    dropZone.addEventListener("dragleave", () => {
+        dropZone.classList.remove("drag-over");
+    });
+    dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("drag-over");
+        const file = e.dataTransfer.files[0];
+        if (file && file.type.startsWith("video/")) loadVideo(file);
+    });
+
+    function loadVideo(file) {
+        const url = URL.createObjectURL(file);
+        video.src = url;
+        video.load();
+        video.addEventListener("loadedmetadata", onVideoReady, { once: true });
+    }
+
+    function onVideoReady() {
+        videoReady = true;
+
+        // Size the frame extraction canvas to a reasonable resolution
+        // (limit to prevent performance issues on huge videos)
+        const maxDim = 640;
+        let w = video.videoWidth;
+        let h = video.videoHeight;
+        if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+        }
+        frameCanvas.width = w;
+        frameCanvas.height = h;
+
+        // Size output canvas to fill the available area while preserving aspect ratio
+        sizeOutputCanvas(w, h);
+
+        // Show UI
+        dropZone.classList.add("hidden");
+        outCanvas.classList.remove("hidden");
+        fpsDisplay.classList.remove("hidden");
+        playbackBar.classList.remove("hidden");
+        playBtn.disabled = false;
+        stepBtn.disabled = false;
+        exportBtn.disabled = false;
+
+        // Draw first frame
+        video.currentTime = 0;
+        video.addEventListener("seeked", () => renderFrame(), { once: true });
+    }
+
+    function sizeOutputCanvas(srcW, srcH) {
+        const main = document.getElementById("main");
+        const availW = main.clientWidth - 20;
+        const availH = main.clientHeight - 20;
+        const aspect = srcW / srcH;
+        let w, h;
+        if (availW / availH > aspect) {
+            h = availH;
+            w = Math.round(h * aspect);
+        } else {
+            w = availW;
+            h = Math.round(w / aspect);
+        }
+        outCanvas.width = w;
+        outCanvas.height = h;
+    }
+
+    // ── Playback controls ──
+    playBtn.addEventListener("click", () => {
+        if (!videoReady) return;
+        if (playing) {
+            pause();
+        } else {
+            play();
+        }
+    });
+
+    stepBtn.addEventListener("click", () => {
+        if (!videoReady) return;
+        pause();
+        // Advance by roughly one frame (~1/30s)
+        video.currentTime = Math.min(video.currentTime + 1 / 30, video.duration);
+        video.addEventListener("seeked", () => renderFrame(), { once: true });
+    });
+
+    seekBar.addEventListener("input", () => {
+        if (!videoReady) return;
+        const t = (seekBar.value / 10000) * video.duration;
+        video.currentTime = t;
+        if (!playing) {
+            video.addEventListener("seeked", () => renderFrame(), { once: true });
+        }
+    });
+
+    function play() {
+        playing = true;
+        playBtn.innerHTML = "&#9646;&#9646; Pause";
+        video.play();
+        frameCount = 0;
+        fpsTime = performance.now();
+        tick();
+    }
+
+    function pause() {
+        playing = false;
+        playBtn.innerHTML = "&#9654; Play";
+        video.pause();
+        if (animFrame) {
+            cancelAnimationFrame(animFrame);
+            animFrame = null;
+        }
+    }
+
+    video.addEventListener("ended", () => pause());
+
+    function tick() {
+        if (!playing) return;
+        renderFrame();
+
+        // FPS counter
+        frameCount++;
+        const now = performance.now();
+        if (now - fpsTime >= 1000) {
+            fpsDisplay.textContent = Math.round(frameCount * 1000 / (now - fpsTime)) + " fps";
+            frameCount = 0;
+            fpsTime = now;
+        }
+
+        // Update seek bar and time
+        if (video.duration) {
+            seekBar.value = Math.round((video.currentTime / video.duration) * 10000);
+            timeDisplay.textContent = formatTime(video.currentTime) + " / " + formatTime(video.duration);
+        }
+
+        animFrame = requestAnimationFrame(tick);
+    }
+
+    // ── Export ──
+    exportBtn.addEventListener("click", () => {
+        if (!videoReady) return;
+        const link = document.createElement("a");
+        link.download = "ascii-frame.png";
+        link.href = outCanvas.toDataURL("image/png");
+        link.click();
+    });
+
+    // ── Core rendering ──
+
+    function computeLuminance(data, w, h) {
+        // Reuse buffer
+        if (lumW !== w || lumH !== h) {
+            lumBuf = new Float32Array(w * h);
+            lumW = w;
+            lumH = h;
+        }
+        for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+            lumBuf[j] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        }
+        return lumBuf;
+    }
+
+    // Simple Sobel edge magnitude
+    function computeEdges(lum, w, h) {
+        const edges = new Float32Array(w * h);
+        for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+                const idx = y * w + x;
+                // Sobel X
+                const gx =
+                    -lum[(y - 1) * w + (x - 1)] + lum[(y - 1) * w + (x + 1)]
+                    - 2 * lum[y * w + (x - 1)] + 2 * lum[y * w + (x + 1)]
+                    - lum[(y + 1) * w + (x - 1)] + lum[(y + 1) * w + (x + 1)];
+                // Sobel Y
+                const gy =
+                    -lum[(y - 1) * w + (x - 1)] - 2 * lum[(y - 1) * w + x] - lum[(y - 1) * w + (x + 1)]
+                    + lum[(y + 1) * w + (x - 1)] + 2 * lum[(y + 1) * w + x] + lum[(y + 1) * w + (x + 1)];
+                edges[idx] = Math.sqrt(gx * gx + gy * gy);
+            }
+        }
+        return edges;
+    }
+
+    // Compute gradient direction (angle in radians) for rotation
+    function computeGradientDir(lum, w, h) {
+        const dirs = new Float32Array(w * h);
+        for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+                const idx = y * w + x;
+                const gx =
+                    -lum[(y - 1) * w + (x - 1)] + lum[(y - 1) * w + (x + 1)]
+                    - 2 * lum[y * w + (x - 1)] + 2 * lum[y * w + (x + 1)]
+                    - lum[(y + 1) * w + (x - 1)] + lum[(y + 1) * w + (x + 1)];
+                const gy =
+                    -lum[(y - 1) * w + (x - 1)] - 2 * lum[(y - 1) * w + x] - lum[(y - 1) * w + (x + 1)]
+                    + lum[(y + 1) * w + (x - 1)] + 2 * lum[(y + 1) * w + x] + lum[(y + 1) * w + (x + 1)];
+                dirs[idx] = Math.atan2(gy, gx);
+            }
+        }
+        return dirs;
+    }
+
+    function renderFrame() {
+        const w = frameCanvas.width;
+        const h = frameCanvas.height;
+        const ow = outCanvas.width;
+        const oh = outCanvas.height;
+
+        // Draw video frame to hidden canvas
+        frameCtx.drawImage(video, 0, 0, w, h);
+        const imageData = frameCtx.getImageData(0, 0, w, h);
+        const data = imageData.data;
+
+        // Read settings
+        charset = getCharset();
+        const step       = parseInt(densitySlider.value);
+        const fontSize   = parseInt(fontSizeSlider.value);
+        const jitter     = parseFloat(jitterSlider.value);
+        const maxOverlap = parseInt(overlapSlider.value);
+        const bgColor    = bgColorInput.value;
+        const monoColor  = textColorInput.value;
+        const varySize   = varySizeCheck.checked;
+        const varyOpacity = varyOpacityCheck.checked;
+
+        // Precompute luminance
+        const lum = computeLuminance(data, w, h);
+
+        // Optional edge detection
+        let edges = null;
+        let gradDirs = null;
+        if (edgeMode) edges = computeEdges(lum, w, h);
+        if (rotateMode) gradDirs = computeGradientDir(lum, w, h);
+
+        // Scale factors from source to output
+        const sx = ow / w;
+        const sy = oh / h;
+
+        // Clear output
+        outCtx.fillStyle = bgColor;
+        outCtx.fillRect(0, 0, ow, oh);
+        outCtx.textBaseline = "middle";
+
+        const charLen = charset.length;
+
+        // Seeded-ish fast random for jitter (consistent per frame position)
+        // Using Math.random for simplicity – the jitter gives organic feel
+        const rand = Math.random;
+
+        for (let py = 0; py < h; py += step) {
+            for (let px = 0; px < w; px += step) {
+                // Sample center of cell
+                const cx = Math.min(px + (step >> 1), w - 1);
+                const cy = Math.min(py + (step >> 1), h - 1);
+                const idx = cy * w + cx;
+                const pidx = idx * 4;
+
+                const r = data[pidx];
+                const g = data[pidx + 1];
+                const b = data[pidx + 2];
+                const l = lum[idx]; // 0 (black) to 255 (white)
+
+                // Map luminance to character index
+                // 0 luminance → last char (densest), 255 → first char (lightest)
+                const charIdx = clamp(Math.floor((1 - l / 255) * (charLen - 1)), 0, charLen - 1);
+                const ch = charset[charIdx];
+
+                // Skip if it's the "empty" char (first in set, usually space) and no edge
+                if (charIdx === 0 && !edgeMode) continue;
+                if (charIdx === 0 && edgeMode && edges[idx] < 40) continue;
+
+                // Output coordinates (with jitter for free placement)
+                const baseX = cx * sx;
+                const baseY = cy * sy;
+                const jx = (rand() - 0.5) * jitter * 2;
+                const jy = (rand() - 0.5) * jitter * 2;
+                const outX = baseX + jx;
+                const outY = baseY + jy;
+
+                // Font size variation based on local darkness
+                let fs = fontSize;
+                if (varySize) {
+                    const sizeVar = 1.0 + (1 - l / 255) * 0.5; // darker = up to 1.5x
+                    fs = Math.round(fontSize * (0.7 + sizeVar * 0.3));
+                }
+
+                // Color
+                let fillColor;
+                if (colorMode) {
+                    if (varyOpacity) {
+                        const alpha = clamp(0.3 + (1 - l / 255) * 0.7, 0, 1);
+                        fillColor = "rgba(" + r + "," + g + "," + b + "," + alpha.toFixed(2) + ")";
+                    } else {
+                        fillColor = "rgb(" + r + "," + g + "," + b + ")";
+                    }
+                } else {
+                    if (varyOpacity) {
+                        const alpha = clamp(0.2 + (1 - l / 255) * 0.8, 0, 1);
+                        // Parse mono color hex to rgb for rgba
+                        const mr = parseInt(monoColor.slice(1, 3), 16);
+                        const mg = parseInt(monoColor.slice(3, 5), 16);
+                        const mb = parseInt(monoColor.slice(5, 7), 16);
+                        fillColor = "rgba(" + mr + "," + mg + "," + mb + "," + alpha.toFixed(2) + ")";
+                    } else {
+                        fillColor = monoColor;
+                    }
+                }
+
+                outCtx.fillStyle = fillColor;
+                outCtx.font = fs + "px monospace";
+
+                // Rotation based on gradient direction
+                if (rotateMode && gradDirs) {
+                    const angle = gradDirs[idx];
+                    outCtx.save();
+                    outCtx.translate(outX, outY);
+                    outCtx.rotate(angle);
+                    outCtx.fillText(ch, 0, 0);
+                    outCtx.restore();
+                } else {
+                    outCtx.fillText(ch, outX, outY);
+                }
+
+                // ── Overlap: extra characters in darker regions ──
+                if (maxOverlap > 0 && l < 180) {
+                    // Number of extra chars scales with darkness
+                    const darkness = 1 - l / 180; // 0 at l=180, 1 at l=0
+                    const extraCount = Math.round(darkness * maxOverlap);
+
+                    for (let e = 0; e < extraCount; e++) {
+                        // Offset from base position (within ~1 character width)
+                        const ox = outX + (rand() - 0.5) * fs * 1.8;
+                        const oy = outY + (rand() - 0.5) * fs * 1.8;
+
+                        // Pick a nearby character in the density range
+                        const eIdx = clamp(charIdx + Math.floor(rand() * 3) - 1, 0, charLen - 1);
+
+                        // Slightly vary font size for overlapping chars
+                        const efs = varySize
+                            ? Math.round(fs * (0.6 + rand() * 0.8))
+                            : fs;
+
+                        outCtx.font = efs + "px monospace";
+                        // Slightly reduced opacity for overlaps to create depth
+                        if (colorMode) {
+                            const oa = clamp(0.15 + darkness * 0.5, 0, 0.8);
+                            outCtx.fillStyle = "rgba(" + r + "," + g + "," + b + "," + oa.toFixed(2) + ")";
+                        } else {
+                            const mr = parseInt(monoColor.slice(1, 3), 16);
+                            const mg = parseInt(monoColor.slice(3, 5), 16);
+                            const mb = parseInt(monoColor.slice(5, 7), 16);
+                            const oa = clamp(0.1 + darkness * 0.5, 0, 0.7);
+                            outCtx.fillStyle = "rgba(" + mr + "," + mg + "," + mb + "," + oa.toFixed(2) + ")";
+                        }
+
+                        if (rotateMode && gradDirs) {
+                            const angle = gradDirs[idx] + (rand() - 0.5) * 0.5;
+                            outCtx.save();
+                            outCtx.translate(ox, oy);
+                            outCtx.rotate(angle);
+                            outCtx.fillText(charset[eIdx], 0, 0);
+                            outCtx.restore();
+                        } else {
+                            outCtx.fillText(charset[eIdx], ox, oy);
+                        }
+                    }
+                }
+
+                // ── Edge enhancement: extra characters along edges ──
+                if (edgeMode && edges) {
+                    const edgeStrength = edges[idx];
+                    if (edgeStrength > 30) {
+                        const edgeChars = Math.min(3, Math.round(edgeStrength / 80));
+                        for (let ei = 0; ei < edgeChars; ei++) {
+                            const ex = outX + (rand() - 0.5) * fs * 0.8;
+                            const ey = outY + (rand() - 0.5) * fs * 0.8;
+                            // Use denser characters for edges
+                            const eIdx = clamp(
+                                Math.floor(charLen * 0.5 + rand() * charLen * 0.5),
+                                0, charLen - 1
+                            );
+                            const efs = varySize
+                                ? Math.round(fs * (0.5 + rand() * 0.6))
+                                : Math.round(fs * 0.8);
+
+                            outCtx.font = efs + "px monospace";
+                            if (colorMode) {
+                                outCtx.fillStyle = "rgba(" + r + "," + g + "," + b + ",0.6)";
+                            } else {
+                                const mr = parseInt(monoColor.slice(1, 3), 16);
+                                const mg = parseInt(monoColor.slice(3, 5), 16);
+                                const mb = parseInt(monoColor.slice(5, 7), 16);
+                                outCtx.fillStyle = "rgba(" + mr + "," + mg + "," + mb + ",0.5)";
+                            }
+
+                            if (rotateMode && gradDirs) {
+                                outCtx.save();
+                                outCtx.translate(ex, ey);
+                                outCtx.rotate(gradDirs[idx]);
+                                outCtx.fillText(charset[eIdx], 0, 0);
+                                outCtx.restore();
+                            } else {
+                                outCtx.fillText(charset[eIdx], ex, ey);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Handle window resize ──
+    window.addEventListener("resize", () => {
+        if (videoReady) {
+            sizeOutputCanvas(frameCanvas.width, frameCanvas.height);
+            if (!playing) renderFrame();
+        }
+    });
+
+})();
+</script>
+</body>
+</html>
